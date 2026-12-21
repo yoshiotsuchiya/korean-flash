@@ -1508,7 +1508,7 @@ function sfxLive(kind,flat){
 }
 function speakKo(text){
   if(!SND.on)return;
-  try{const u=koUtter(text,1);if(speechSynthesis.speaking||speechSynthesis.pending)speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}
+  try{const u=koUtter(text,1);if(speechSynthesis.speaking||speechSynthesis.pending)speechSynthesis.cancel();SND.utter=u;speechSynthesis.speak(u);}catch(e){}
 }
 
 // ---- BGM（その場で作曲・演奏するシンセポップ。Am→F→C→G）----
@@ -1580,18 +1580,24 @@ function renderBGM(hype,sr,name){
 function ensureBGMBuf(name){
   name=name||"shoot";
   if(BGM.bufs[name]||BGM.rendering[name])return;
-  const sr=SND.ctx?SND.ctx.sampleRate:48000;   // 再生時は自動で変換されるので、実際のレートと違っても問題ない
+  const sr=32000;   // メモリ節約（曲は高音を削っているので32kHzで十分。再生時は自動で変換される）
   BGM.rendering[name]=true;
   // 重い処理なので1つずつ順番に作る（通常版を先に、盛り上がり版は後で）
   BGM.queue=(BGM.queue||Promise.resolve()).then(()=>renderBGM(false,sr,name)).then(a=>{
     BGM.bufs[name]={sr,a,b:null};BGM.rendering[name]=false;if(BGM.want&&!BGM.src&&BGM.song===name)startBGM(name);
-    return new Promise(r=>setTimeout(r,1500)).then(bgIdle).then(()=>renderBGM(true,sr,name)).then(b=>{BGM.bufs[name].b=b;});
+    // 盛り上がり版は暇な時に作る。待っている間も他の曲の準備は止めない
+    const buf=BGM.bufs[name];
+    new Promise(r=>setTimeout(r,1500)).then(bgIdle).then(()=>{
+      BGM.queue=BGM.queue.then(()=>BGM.bufs[name]===buf&&!buf.b?renderBGM(true,sr,name).then(b=>{buf.b=b;}):null).catch(e=>console.error(e));
+    });
   }).catch(e=>{console.error(e);BGM.rendering[name]=false;});
 }
 function startBGM(name){
   name=name||"shoot";
   if(BGM.src&&BGM.song!==name)stopBGM(0.15);
   BGM.song=name;
+  // もう一方のゲームの曲データは捨ててメモリを空ける
+  for(const k in BGM.bufs)if(k!==name&&!BGM.rendering[k])delete BGM.bufs[k];
   if(!canPlay()||BGM.src)return;
   BGM.want=true;
   const c=SND.ctx;
@@ -1833,7 +1839,7 @@ function quitGame(){G.phase="quit";stopBGM(0.2);freeQ(G.q);freeQ(G.nq);G.q=null;
 // ===================== 描画 =====================
 function gameSize(){const c=document.getElementById("game-canvas");return {w:c.clientWidth,h:c.clientHeight};}
 function resizeGameCanvas(){
-  const c=document.getElementById("game-canvas");const dpr=Math.min(window.devicePixelRatio||1,G.dprMax||2);G.dpr=dpr;
+  const c=document.getElementById("game-canvas");const dpr=Math.min(window.devicePixelRatio||1,G.dprMax||1.6);G.dpr=dpr;
   c.width=Math.round(c.clientWidth*dpr);c.height=Math.round(c.clientHeight*dpr);
   c.getContext("2d").setTransform(dpr,0,0,dpr,0,0);
 }
@@ -1857,8 +1863,8 @@ function gameLoop(ts){
   const dt=G.last?Math.min((ts-G.last)/1000,0.05):0;G.last=ts;
   // 動きが重い時は、画面の解像度を自動で下げる
   if(!G.paused&&G.phase==="play"&&dt>0){G.ftA=(G.ftA||0)+dt;G.ftN=(G.ftN||0)+1;
-    if(G.ftN>=90){const avg=G.ftA/G.ftN;G.ftA=0;G.ftN=0;const cur=G.dprMax||2;
-      if(avg>0.024&&cur>1.25){G.dprMax=cur>1.7?1.5:1.25;resizeGameCanvas();}}}
+    if(G.ftN>=90){const avg=G.ftA/G.ftN;G.ftA=0;G.ftN=0;const cur=G.dprMax||1.6;
+      if(avg>0.024&&cur>1.25){G.dprMax=cur>1.45?1.3:1.25;resizeGameCanvas();}}}
   if(!G.paused) stepGame(dt);
   drawGame();
 }
